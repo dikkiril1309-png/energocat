@@ -2114,15 +2114,13 @@ textarea {
 }
 .sr-only-input {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+  font-size: 0;
 }
 
 .color-picker-row {
@@ -2350,6 +2348,7 @@ textarea {
   gap: 10px;
 }
 .wp-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   text-align: left;

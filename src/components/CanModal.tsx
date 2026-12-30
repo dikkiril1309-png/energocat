@@ -158,7 +158,7 @@ export function CanModal({ initialCan, readOnly, ownerName, onClose, onSave, onD
                   <label className={`btn btn-secondary btn-sm upload-label-btn ${uploading ? 'is-disabled' : ''}`}>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,.heic,.heif,.webp,.jpg,.jpeg,.png"
                       onChange={handleFile}
                       disabled={uploading}
                       className="sr-only-input"
