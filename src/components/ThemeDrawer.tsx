@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { ImagePlus, Palette, RotateCcw, Sparkles, Wand2, X } from 'lucide-react';
 import { BackgroundPreset, MascotStage, ThemeSettings } from '../types';
 import { DEFAULT_SETTINGS } from '../data/seed';
@@ -66,7 +66,6 @@ interface ThemeDrawerProps {
 }
 
 export function ThemeDrawer({ theme, activeMascot, onChange, onClose }: ThemeDrawerProps) {
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const handleSelectPreset = async (id: BackgroundPreset) => {
@@ -170,12 +169,17 @@ export function ThemeDrawer({ theme, activeMascot, onChange, onClose }: ThemeDra
               })}
 
               {/* Custom Upload Tile */}
-              <input ref={fileRef} type="file" accept="image/*" onChange={handleUpload} hidden />
-              <button
+              <label
                 className={`wp-card wp-upload ${theme.backgroundPreset === 'custom' ? 'active' : ''}`}
-                onClick={() => fileRef.current?.click()}
-                disabled={uploading}
+                style={{ cursor: uploading ? 'wait' : 'pointer' }}
               >
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUpload}
+                  disabled={uploading}
+                  className="sr-only-input"
+                />
                 <div className="wp-thumb wp-thumb-upload">
                   {theme.customBackgroundUrl ? (
                     <img src={theme.customBackgroundUrl} alt="Свій фон" />
@@ -188,7 +192,7 @@ export function ThemeDrawer({ theme, activeMascot, onChange, onClose }: ThemeDra
                   <strong>{uploading ? 'Завантаження...' : 'Своя картинка'}</strong>
                   <small>Завантаж будь-який арт чи фото</small>
                 </div>
-              </button>
+              </label>
             </div>
           </div>
 

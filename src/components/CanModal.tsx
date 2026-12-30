@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Camera,
   Check,
   Crown,
   Heart,
+  ImagePlus,
   Meh,
   Minus,
   Plus,
@@ -62,7 +63,6 @@ export function CanModal({ initialCan, readOnly, ownerName, onClose, onSave, onD
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const isEditing = Boolean(initialCan);
   const currentColor = COLOR_MAP[form.color] ?? COLOR_MAP.green;
@@ -73,10 +73,10 @@ export function CanModal({ initialCan, readOnly, ownerName, onClose, onSave, onD
     setUploading(true);
     setError('');
     try {
-      const dataUrl = await compressImageFile(file, 900, 0.82);
+      const dataUrl = await compressImageFile(file, 760, 0.78);
       setForm((prev) => ({ ...prev, imageDataUrl: dataUrl }));
-    } catch {
-      setError('Не вдалося завантажити фото. Спробуй інший файл.');
+    } catch (err) {
+      setError((err as Error).message || 'Не вдалося завантажити фото. Спробуй інший файл (JPG/PNG/WebP).');
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -154,23 +154,31 @@ export function CanModal({ initialCan, readOnly, ownerName, onClose, onSave, onD
 
             {!readOnly && (
               <div className="upload-actions">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleFile}
-                  hidden
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={uploading}
-                >
-                  {uploading ? <Sparkles size={15} /> : <Camera size={15} />}
-                  {uploading ? 'Обробка...' : form.imageDataUrl ? 'Змінити фото' : 'Завантажити фото'}
-                </button>
+                <div className="upload-btn-row">
+                  <label className={`btn btn-secondary btn-sm upload-label-btn ${uploading ? 'is-disabled' : ''}`}>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFile}
+                      disabled={uploading}
+                      className="sr-only-input"
+                    />
+                    {uploading ? <Sparkles size={15} /> : <ImagePlus size={15} />}
+                    {uploading ? 'Обробка...' : form.imageDataUrl ? 'З галереї' : 'Галерея / Файл'}
+                  </label>
+                  <label className={`btn btn-secondary btn-sm upload-label-btn ${uploading ? 'is-disabled' : ''}`}>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleFile}
+                      disabled={uploading}
+                      className="sr-only-input"
+                    />
+                    <Camera size={15} />
+                    Камера
+                  </label>
+                </div>
                 {form.imageDataUrl && (
                   <button
                     type="button"
@@ -180,6 +188,7 @@ export function CanModal({ initialCan, readOnly, ownerName, onClose, onSave, onD
                     Прибрати фото
                   </button>
                 )}
+                {error && <div className="form-error">{error}</div>}
               </div>
             )}
 

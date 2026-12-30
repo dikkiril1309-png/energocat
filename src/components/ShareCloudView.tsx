@@ -39,9 +39,11 @@ interface ShareCloudViewProps {
   cans: CanItem[];
   settings: AppSettings;
   isGuest: boolean;
+  cloudStatus: 'idle' | 'syncing' | 'synced' | 'auth-required' | 'error';
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onReplaceCans: (nextCans: CanItem[], msg: string) => void;
   onResetDemo: () => void;
+  onCloudAuthChanged: () => void;
   onToggleGuestPreview: (guest: boolean) => void;
   onNotify: (msg: string) => void;
 }
@@ -50,9 +52,11 @@ export function ShareCloudView({
   cans,
   settings,
   isGuest,
+  cloudStatus,
   onUpdateSettings,
   onReplaceCans,
   onResetDemo,
+  onCloudAuthChanged,
   onToggleGuestPreview,
   onNotify,
 }: ShareCloudViewProps) {
@@ -110,13 +114,15 @@ export function ShareCloudView({
       if (authMode === 'login') {
         const u = await signInWithEmailPassword(settings.supabase, authEmail, authPass);
         setUserEmail(u.email ?? null);
-        onNotify(`Увійшли як ${u.email}! Тепер можеш синхронізувати колекцію ☁️`);
+        onCloudAuthChanged();
+        onNotify(`Увійшли як ${u.email}! Колекція синхронізується автоматично ☁️`);
       } else {
         const res = await signUpWithEmailPassword(settings.supabase, authEmail, authPass);
         if (res.needsConfirm) {
           onNotify('Перевір пошту й підтверди реєстрацію — потім натисни «Увійти»!');
         } else {
           setUserEmail(res.user?.email ?? null);
+          onCloudAuthChanged();
           onNotify(`Акаунт створено! Вітаємо, ${res.user?.email} ⚡`);
         }
       }
@@ -147,6 +153,7 @@ export function ShareCloudView({
   const handleSignOut = async () => {
     await signOutCloud(settings.supabase);
     setUserEmail(null);
+    onCloudAuthChanged();
     onNotify('Ти вийшов із хмарного акаунту.');
   };
 
@@ -247,6 +254,19 @@ export function ShareCloudView({
             Повна синхронізація між ПК і телефоном у реальному часі + спільне редагування + режим гостя
           </p>
         </div>
+        {settings.supabase.enabled && (
+          <div className="hero-pill">
+            {cloudStatus === 'syncing'
+              ? '⏳ Синхронізація...'
+              : cloudStatus === 'synced'
+              ? '✅ Автосинхронізація активна'
+              : cloudStatus === 'auth-required'
+              ? '🔒 Увійди нижче для автозапису'
+              : cloudStatus === 'error'
+              ? '⚠️ Помилка хмари'
+              : '☁️ Хмара підключена'}
+          </div>
+        )}
       </div>
 
       {/* Step-by-step Setup Guide */}

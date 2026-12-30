@@ -329,34 +329,74 @@ export async function syncCollaboratorToCloud(
   }
 }
 
-export async function upsertSingleCanCloud(cfg: SupabaseConfig, can: CanItem): Promise<void> {
+export type SyncResult =
+  | { ok: true }
+  | { ok: false; reason: 'disabled' | 'not-signed-in' | 'error'; message: string };
+
+export async function collectionExistsInCloud(cfg: SupabaseConfig): Promise<boolean> {
   const client = getSupabaseClient(cfg);
-  if (!client) return;
-  const { data: userData } = await client.auth.getUser();
-  if (!userData.user) return;
-  const { error } = await client.from('cans').upsert(
-    {
-      id: can.id,
-      collection_id: cfg.collectionId,
-      data: can,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' }
-  );
-  if (error) throw error;
+  if (!client) return false;
+  const { data } = await client
+    .from('collections')
+    .select('id')
+    .eq('id', cfg.collectionId)
+    .maybeSingle();
+  return Boolean(data);
 }
 
-export async function deleteSingleCanCloud(cfg: SupabaseConfig, id: string): Promise<void> {
+export async function upsertSingleCanCloud(settings: AppSettings, can: CanItem): Promise<SyncResult> {
+  const cfg = settings.supabase;
   const client = getSupabaseClient(cfg);
-  if (!client) return;
+  if (!client) return { ok: false, reason: 'disabled', message: 'Хмара не налаштована' };
   const { data: userData } = await client.auth.getUser();
-  if (!userData.user) return;
-  const { error } = await client
-    .from('cans')
-    .delete()
-    .eq('collection_id', cfg.collectionId)
-    .eq('id', id);
-  if (error) throw error;
+  const user = userData.user;
+  if (!user?.email) {
+    return {
+      ok: false,
+      reason: 'not-signed-in',
+      message: 'Збережено локально. Увійди у вкладці «Хмара», щоб синхронізувалось автоматично!',
+    };
+  }
+  try {
+    await ensureCollectionExists(client, settings, user.email);
+    const { error } = await client.from('cans').upsert(
+      {
+        id: can.id,
+        collection_id: cfg.collectionId,
+        data: can,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) return { ok: false, reason: 'error', message: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: 'error', message: (err as Error).message };
+  }
+}
+
+export async function deleteSingleCanCloud(cfg: SupabaseConfig, id: string): Promise<SyncResult> {
+  const client = getSupabaseClient(cfg);
+  if (!client) return { ok: false, reason: 'disabled', message: 'Хмара не налаштована' };
+  const { data: userData } = await client.auth.getUser();
+  if (!userData.user) {
+    return {
+      ok: false,
+      reason: 'not-signed-in',
+      message: 'Видалено локально. Увійди у вкладці «Хмара», щоб видалити і в хмарі!',
+    };
+  }
+  try {
+    const { error } = await client
+      .from('cans')
+      .delete()
+      .eq('collection_id', cfg.collectionId)
+      .eq('id', id);
+    if (error) return { ok: false, reason: 'error', message: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: 'error', message: (err as Error).message };
+  }
 }
 
 export function subscribeToCollectionCans(

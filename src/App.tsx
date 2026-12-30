@@ -27,8 +27,11 @@ import { CanModal } from './components/CanModal';
 import { ThemeDrawer, WALLPAPER_OPTIONS } from './components/ThemeDrawer';
 import { extractPaletteFromImage, PRESET_PALETTES } from './utils/extractColor';
 import {
+  collectionExistsInCloud,
   deleteSingleCanCloud,
+  getCurrentCloudUser,
   pullCansFromCloud,
+  pushCansToCloud,
   subscribeToCollectionCans,
   upsertSingleCanCloud,
 } from './utils/supabaseSync';
@@ -53,7 +56,10 @@ export function App() {
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'syncing' | 'synced' | 'auth-required' | 'error'>('idle');
   const logoTapsRef = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -118,16 +124,20 @@ export function App() {
 
       // If Supabase cloud is configured, silently pull latest collection
       if (effectiveSupabase.enabled && effectiveSupabase.url && effectiveSupabase.anonKey) {
-        void pullCansFromCloud(effectiveSupabase)
-          .then((remote) => {
-            if (remote && remote.length > 0) {
+        void (async () => {
+          try {
+            const exists = await collectionExistsInCloud(effectiveSupabase);
+            const remote = await pullCansFromCloud(effectiveSupabase);
+            if (remote && (remote.length > 0 || exists)) {
               setCans(remote);
               void saveCans(remote);
             }
-          })
-          .catch(() => {
-            // keep local offline cache if unreachable
-          });
+            const user = await getCurrentCloudUser(effectiveSupabase);
+            setCloudStatus(user ? 'synced' : 'auth-required');
+          } catch {
+            setCloudStatus('error');
+          }
+        })();
       }
 
       if (nextTheme.autoPalette && (nextTheme.backgroundPreset === 'custom' || nextTheme.backgroundPreset === 'mascot-current')) {
@@ -158,17 +168,36 @@ export function App() {
     if (!ready || !settings.supabase.enabled || !settings.supabase.url || !settings.supabase.anonKey) {
       return;
     }
+    const pullLatest = async () => {
+      try {
+        const cfg = settingsRef.current.supabase;
+        const exists = await collectionExistsInCloud(cfg);
+        const remote = await pullCansFromCloud(cfg);
+        if (remote && (remote.length > 0 || exists)) {
+          setCans(remote);
+          void saveCans(remote);
+        }
+      } catch {
+        // keep local cache while offline
+      }
+    };
+
     const unsub = subscribeToCollectionCans(settings.supabase, () => {
-      void pullCansFromCloud(settings.supabase)
-        .then((remote) => {
-          if (remote) {
-            setCans(remote);
-            void saveCans(remote);
-          }
-        })
-        .catch(() => {});
+      void pullLatest();
     });
-    return unsub;
+
+    const onFocus = () => void pullLatest();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void pullLatest();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      unsub();
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [ready, settings.supabase.enabled, settings.supabase.url, settings.supabase.anonKey, settings.supabase.collectionId]);
 
   const handleInstallPwa = async () => {
@@ -230,6 +259,52 @@ export function App() {
     return WALLPAPER_OPTIONS.find((w) => w.id === preset)?.image ?? '/wallpapers/anime-rooftop.jpg';
   }, [settings.theme.backgroundPreset, settings.theme.customBackgroundUrl, activeMascotVisual.src]);
 
+  const autoUpsertCan = async (can: CanItem) => {
+    const cur = settingsRef.current;
+    if (!cur.supabase.enabled) return;
+    setCloudStatus('syncing');
+    const res = await upsertSingleCanCloud(cur, can);
+    if (res.ok) {
+      setCloudStatus('synced');
+    } else if (res.reason === 'not-signed-in') {
+      setCloudStatus('auth-required');
+      notify(res.message);
+    } else if (res.reason === 'error') {
+      setCloudStatus('error');
+      notify(`⚠️ Хмара: ${res.message}`);
+    }
+  };
+
+  const autoDeleteCan = async (id: string) => {
+    const cur = settingsRef.current;
+    if (!cur.supabase.enabled) return;
+    setCloudStatus('syncing');
+    const res = await deleteSingleCanCloud(cur.supabase, id);
+    if (res.ok) {
+      setCloudStatus('synced');
+    } else if (res.reason === 'not-signed-in') {
+      setCloudStatus('auth-required');
+      notify(res.message);
+    } else if (res.reason === 'error') {
+      setCloudStatus('error');
+      notify(`⚠️ Хмара: ${res.message}`);
+    }
+  };
+
+  const autoPushAll = async (nextCans: CanItem[]) => {
+    const cur = settingsRef.current;
+    if (!cur.supabase.enabled) return;
+    setCloudStatus('syncing');
+    try {
+      await pushCansToCloud(cur, nextCans);
+      setCloudStatus('synced');
+    } catch (err) {
+      const msg = (err as Error).message;
+      setCloudStatus(msg.includes('увійди') ? 'auth-required' : 'error');
+      notify(`⚠️ Хмара: ${msg}`);
+    }
+  };
+
   const handleSaveCan = (saved: CanItem) => {
     if (isGuest) return;
     const prevEvo = getMascotStageForCount(stats.totalCollectedUnique).current.id;
@@ -237,9 +312,7 @@ export function App() {
     const next = exists ? cans.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...cans];
     persistCans(next);
     setModalCan(undefined);
-    if (settings.supabase.enabled) {
-      void upsertSingleCanCloud(settings.supabase, saved).catch(() => {});
-    }
+    void autoUpsertCan(saved);
 
     const nextStats = computeStats(next);
     const nextEvo = getMascotStageForCount(nextStats.totalCollectedUnique).current;
@@ -255,9 +328,7 @@ export function App() {
     if (isGuest) return;
     persistCans(cans.filter((c) => c.id !== id));
     setModalCan(undefined);
-    if (settings.supabase.enabled) {
-      void deleteSingleCanCloud(settings.supabase, id).catch(() => {});
-    }
+    void autoDeleteCan(id);
     notify('Банку прибрано з полиці.');
   };
 
@@ -266,9 +337,7 @@ export function App() {
     const next = cans.map((c) => (c.id === id ? { ...c, reaction } : c));
     persistCans(next);
     const updated = next.find((c) => c.id === id);
-    if (updated && settings.supabase.enabled) {
-      void upsertSingleCanCloud(settings.supabase, updated).catch(() => {});
-    }
+    if (updated) void autoUpsertCan(updated);
   };
 
   const handleLogoTap = () => {
@@ -324,7 +393,9 @@ export function App() {
         addedBy: 'DEV',
       };
     });
-    persistCans([...generated, ...cans]);
+    const nextList = [...generated, ...cans];
+    persistCans(nextList);
+    void autoPushAll(nextList);
     notify(`⚡ Додано ${count} тест-банок!`);
   };
 
@@ -337,9 +408,7 @@ export function App() {
     );
     persistCans(next);
     const updated = next.find((c) => c.id === id);
-    if (updated && settings.supabase.enabled) {
-      void upsertSingleCanCloud(settings.supabase, updated).catch(() => {});
-    }
+    if (updated) void autoUpsertCan(updated);
     notify('Красава! Банка переїхала з вішліста на полицю! 🎉');
   };
 
@@ -507,14 +576,42 @@ export function App() {
             cans={cans}
             settings={settings}
             isGuest={isGuest}
+            cloudStatus={cloudStatus}
             onUpdateSettings={updateSettings}
             onReplaceCans={(nextCans, msg) => {
               persistCans(nextCans);
+              void autoPushAll(nextCans);
               notify(msg);
             }}
             onResetDemo={() => {
               persistCans(SEED_CANS);
+              void autoPushAll(SEED_CANS);
               notify('Повернуто демо-колекцію!');
+            }}
+            onCloudAuthChanged={() => {
+              void (async () => {
+                const cur = settingsRef.current;
+                if (!cur.supabase.enabled) return;
+                const user = await getCurrentCloudUser(cur.supabase);
+                if (!user) {
+                  setCloudStatus('auth-required');
+                  return;
+                }
+                setCloudStatus('syncing');
+                try {
+                  const exists = await collectionExistsInCloud(cur.supabase);
+                  const remote = await pullCansFromCloud(cur.supabase);
+                  if (exists && remote) {
+                    setCans(remote);
+                    void saveCans(remote);
+                  } else if (cans.length > 0) {
+                    await pushCansToCloud(cur, cans);
+                  }
+                  setCloudStatus('synced');
+                } catch {
+                  setCloudStatus('error');
+                }
+              })();
             }}
             onToggleGuestPreview={(guest) => {
               setIsGuest(guest);

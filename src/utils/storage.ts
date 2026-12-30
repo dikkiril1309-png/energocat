@@ -111,39 +111,75 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   await idbSet(SETTINGS_KEY, settings);
 }
 
-export function compressImageFile(file: File, maxDim = 900, quality = 0.82): Promise<string> {
+function drawToJpegDataUrl(
+  source: CanvasImageSource,
+  rawW: number,
+  rawH: number,
+  maxDim: number,
+  quality: number
+): string {
+  let width = rawW;
+  let height = rawH;
+  if (width > maxDim || height > maxDim) {
+    if (width >= height) {
+      height = Math.max(1, Math.round((height / width) * maxDim));
+      width = maxDim;
+    } else {
+      width = Math.max(1, Math.round((width / height) * maxDim));
+      height = maxDim;
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Не вдалося створити полотно для стискання фото');
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width >= height) {
-            height = Math.round((height / width) * maxDim);
-            width = maxDim;
-          } else {
-            width = Math.round((width / height) * maxDim);
-            height = maxDim;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(reader.result as string);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = () => reject(new Error('Не вдалося обробити зображення'));
-      img.src = reader.result as string;
-    };
+    reader.onload = () => resolve(reader.result as string);
     reader.onerror = () => reject(new Error('Не вдалося прочитати файл'));
     reader.readAsDataURL(file);
   });
+}
+
+export async function compressImageFile(file: File, maxDim = 760, quality = 0.78): Promise<string> {
+  // Fast low-memory path via ObjectURL (much safer on mobile phones for big camera shots)
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = objectUrl;
+    });
+    return drawToJpegDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height, maxDim, quality);
+  } catch {
+    // Fallback via createImageBitmap when available (handles some mobile orientation/formats better)
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(file);
+        try {
+          return drawToJpegDataUrl(bitmap, bitmap.width, bitmap.height, maxDim, quality);
+        } finally {
+          bitmap.close();
+        }
+      } catch {
+        // continue to dataURL fallback
+      }
+    }
+    // Last fallback: if it's already a small browser-supported image, store directly
+    if (file.size <= 2.5 * 1024 * 1024 && file.type.startsWith('image/')) {
+      return readAsDataUrl(file);
+    }
+    throw new Error('Цей формат або розмір фото не підтримується (спробуй JPG/PNG/WebP).');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function exportBackupJson(cans: CanItem[], settings: AppSettings): void {
